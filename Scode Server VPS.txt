@@ -1,0 +1,195 @@
+const express = require("express");
+const app = express();
+
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+// Memori Utama Sinkronisasi - Mencerminkan isi RAM asli dari ESP32 Anda
+let dataReplikaESP32 = {
+  wifiConnected: true,
+  activeSSID: "SSID_HOTEL",
+  currentLevel: 0,
+  todayConsumption: 0,
+  remainingWater: 0,
+  activeDayIndex: 0,
+  totalTankLiter: 5000,
+  currentWifiState: "IDLE_STATE",
+  validatedIP: "0.0.0.0",
+
+  notification: {
+    enabled: false,
+    triggerLevel: 20,
+    telegramTarget: "",
+    message: "🚨 Air tandon tersisa {level}%",
+  },
+
+  chart: [
+    { label: "Mon", value: 0 },
+    { label: "Tue", value: 0 },
+    { label: "Wed", value: 0 },
+    { label: "Thu", value: 0 },
+    { label: "Fri", value: 0 },
+    { label: "Sat", value: 0 },
+    { label: "Sun", value: 0 },
+  ],
+  baut: [
+    { name: "Baut 10%", status: false },
+    { name: "Baut 20%", status: false },
+    { name: "Baut 30%", status: false },
+    { name: "Baut 40%", status: false },
+    { name: "Baut 50%", status: false },
+    { name: "Baut 60%", status: false },
+    { name: "Baut 70%", status: false },
+    { name: "Baut 80%", status: false },
+    { name: "Baut 90%", status: false },
+    { name: "Baut 100%", status: false },
+  ],
+};
+
+// Antrean perintah balik untuk diambil oleh ESP32
+let pendingCommands = [];
+
+app.post("/api/sync-data", (req, res) => {
+  dataReplikaESP32 = {
+    ...dataReplikaESP32,
+    ...req.body,
+
+    notification: {
+      ...dataReplikaESP32.notification,
+      ...(req.body.notification || {})
+    }
+  };
+
+  res.status(200).json({
+    status: "ok",
+    notification: dataReplikaESP32.notification, // Tambahkan baris ini agar ESP32 menerima data konfigurasi terbaru
+    commands: pendingCommands
+  });
+
+  pendingCommands = [];
+});
+
+// Endpoint untuk menyediakan JSON real-time ke JavaScript frontend AJAX
+app.get("/api-data", (req, res) => {
+  res.json(dataReplikaESP32);
+});
+
+// Endpoint Simpan Pengaturan Notifikasi
+app.post("/save-notification", (req, res) => {
+  const { enabled, triggerLevel, telegramTarget, message } = req.body;
+
+  dataReplikaESP32.notification = {
+    enabled: enabled === "on",
+    triggerLevel: parseInt(triggerLevel),
+    telegramTarget: telegramTarget || "",
+    message: "🚨 Air tandon tersisa {level}%",
+  };
+
+  res.send(
+    "<script>alert('Pengaturan notifikasi berhasil disimpan');window.location='/settings';</script>",
+  );
+});
+
+// Endpoint Menangkap Aksi Form dari Web VPS dan menjadikannya perintah untuk ESP32
+app.post("/vps-route-action", (req, res) => {
+  const { action, val, pass } = req.body;
+  if (action === "change_wifi") {
+    // Mengirimkan objek gabungan agar ESP32 bisa mem-parsing SSID dan Pass sekaligus
+    pendingCommands.push({
+      action: "change_wifi",
+      value: val,
+      pass: pass || "",
+    });
+  } else {
+    pendingCommands.push({ action: action, value: val || "" });
+  }
+  res.send(
+    "<script>alert('Perintah ganti Wi-Fi dikirim! ESP32 akan mencoba terhubung otomatis.'); window.location.href='/';</script>",
+  );
+});
+
+// ROUTE UTAMA: DASHBOARD DENGAN DESAIN ASLI USER 100%
+app.get("/", (req, res) => {
+  let html = `<!DOCTYPE html><html lang='id'><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width, initial-scale=1.0'><title>Monitoring Tandon Air</title><style>:root { --primary: #0ea5e9; --primary-dark: #0284c7; --primary-light: #e0f2fe; --success: #10b981; --success-light: #d1fae5; --warning: #f59e0b; --warning-light: #fef3c7; --danger: #ef4444; --danger-light: #fee2e2; --bg-body: #f8fafc; --bg-card: #ffffff; --text-primary: #0f172a; --text-secondary: #64748b; --border: #e2e8f0; --shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1); --radius: 16px; --radius-sm: 12px; --transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); } * { margin: 0; padding: 0; box-sizing: border-box; } body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: var(--bg-body); color: var(--text-primary); line-height: 1.6; padding: 16px; } header { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; background: var(--bg-card); border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 20px; flex-wrap: wrap; gap: 12px; } header h1 { font-size: 1.4rem; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 10px; } header h1::before { content: '💧'; font-size: 1.6rem; } .alert { padding: 10px 18px; border-radius: 50px; font-size: 0.9rem; font-weight: 500; display: flex; align-items: center; gap: 8px; animation: pulse 2s infinite; } .alert-success { background: var(--success-light); color: #065f46; border: 1px solid var(--success); } .alert-warning { background: var(--warning-light); color: #92400e; border: 1px solid var(--warning); } @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.85; } } .main-container { display: grid; grid-template-columns: 2fr 1fr; gap: 20px; } @media (max-width: 900px) { .main-container { grid-template-columns: 1fr; } } .card { background: var(--bg-card); border-radius: var(--radius); padding: 20px; box-shadow: var(--shadow); transition: var(--transition); border: 1px solid var(--border); } .card:hover { transform: translateY(-2px); box-shadow: 0 10px 25px -5px rgb(0 0 0 / 0.15); } .card-title { font-size: 0.95rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.5px; } .card-value { font-size: 1.8rem; font-weight: 800; color: var(--text-primary); margin: 4px 0; display: flex; align-items: baseline; } .card-value span { font-size: 1rem; font-weight: 500; color: var(--text-secondary); margin-left: 4px; } .sub-value-text { font-size: 0.85rem; color: var(--text-secondary); margin-top: 4px; } .chart-card { margin-bottom: 20px; } .chart-header-title { font-size: 1.1rem; font-weight: 700; margin-bottom: 16px; display: flex; align-items: center; gap: 8px; } .chart-header-title::before { content: '📊'; } .chart-wrapper-box { width: 100%; height: 220px; background: linear-gradient(180deg, var(--primary-light) 0%, transparent 100%); border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; overflow: hidden; } .tank-card { display: flex; flex-direction: column; align-items: center; padding: 24px 20px; } .tank-glass { width: 100px; height: 200px; border: 4px solid var(--border); border-radius: 12px 12px 8px 8px; position: relative; overflow: hidden; background: linear-gradient(135deg, rgba(255,255,255,0.4), rgba(255,255,255,0.1)); box-shadow: inset 0 2px 10px rgba(0,0,0,0.1); } .tank-glass::before { content: ''; position: absolute; top: 8px; left: 8px; right: 8px; height: 4px; background: rgba(255,255,255,0.6); border-radius: 2px; z-index: 2; } .tank-water { position: absolute; bottom: 0; left: 0; right: 0; background: linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%); transition: height 0.8s cubic-bezier(0.4, 0, 0.2, 1); border-radius: 0 0 6px 6px; } .tank-water::after { content: ''; position: absolute; top: -8px; left: -2px; right: -2px; height: 12px; background: rgba(255,255,255,0.4); border-radius: 50%; animation: wave 3s ease-in-out infinite; } @keyframes wave { 0%, 100% { transform: translateX(0) scaleY(1); } 50% { transform: translateX(-5px) scaleY(1.1); } } .tank-label { margin-top: 12px; font-weight: 600; color: var(--text-secondary); font-size: 0.9rem; } .info-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; } @media (max-width: 600px) { .info-grid { grid-template-columns: 1fr; } } .progress-container { height: 8px; background: var(--border); border-radius: 10px; overflow: hidden; margin-top: 10px; } .progress-bar { height: 100%; background: linear-gradient(90deg, var(--primary), var(--primary-dark)); border-radius: 10px; transition: width 0.6s ease; } .baut-panel { margin-top: 20px; } .baut-panel > div:first-child { font-weight: 700; margin-bottom: 14px; font-size: 1.05rem; display: flex; align-items: center; gap: 8px; } .baut-panel > div:first-child::before { content: '🔩'; } .baut-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; } .baut-card { padding: 14px 16px; border-radius: var(--radius-sm); background: var(--bg-body); border: 2px solid var(--border); transition: var(--transition); display: flex; justify-content: space-between; align-items: center; } .baut-card.basah-active { border-color: var(--success); background: var(--success-light); } .baut-name { font-weight: 600; font-size: 0.95rem; color: var(--text-primary); } .baut-badge { padding: 4px 12px; border-radius: 20px; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; } .badge-basah { background: var(--success); color: white; } .badge-kering { background: var(--border); color: var(--text-secondary); } .btn-settings { display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 14px 28px; background: linear-gradient(135deg, var(--primary), var(--primary-dark)); color: white; border: none; border-radius: 50px; font-weight: 600; font-size: 1rem; cursor: pointer; text-decoration: none; width: 100%; transition: var(--transition); box-shadow: 0 4px 14px rgba(14, 165, 233, 0.4); } .btn-settings:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(14, 165, 233, 0.6); } .btn-settings::before { content: '⚙️'; font-size: 1.2rem; } .skeleton { background: linear-gradient(90deg, var(--border) 25%, var(--bg-body) 50%, var(--border) 75%); background-size: 200% 100%; animation: loading 1.5s infinite; border-radius: 8px; } @keyframes loading { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }</style></head><body><header><div><h1>Monitoring Tandon Air</h1></div><div id='statusAlert' class='alert alert-warning'>● Menghubungkan...</div></header><div class='main-container'><div><div class='card chart-card'><div class='chart-header-title'>Weekly Water Usage</div><div class='chart-wrapper-box' id='chartContainer'><div class='skeleton' style='width:95%;height:90%'></div></div></div><div class='info-grid'><div class='card'><div class='card-title'>Current Level</div><div class='card-value' id='vLevel' style='color:var(--primary)'>0%</div><div class='progress-container'><div class='progress-bar' id='vProgress' style='width:0%'></div></div></div><div class='card'><div class='card-title'>Today's Consumption</div><div class='card-value' id='vCons'>0 <span>L</span></div><div class='sub-value-text'>Liters used today</div></div><div class='card'><div class='card-title'>Remaining Water</div><div class='card-value' id='vSisa' style='color:var(--success)'>0 <span>L</span></div><div class='sub-value-text'>Available in tank</div></div></div></div><div style='display:flex;flex-direction:column;gap:20px'><div class='card tank-card'><div class='tank-glass'><div class='tank-water' id='vWater' style='height:0%'></div></div><div class='tank-label'>Tank Level Visual</div></div><div class='card' style='text-align:center'><div class='card-title' style='margin-bottom:12px'>Quick Actions</div><a href='/settings' class='btn-settings'>Pengaturan Alat</a></div></div></div><div class='card baut-panel'><div>Status Kontak Sensor Baut</div><div class='baut-grid' id='bautContainer'></div></div><script>function drawSvgChart(chartData, activeIndex) { const width = 550, height = 200, padding = 40; const maxVal = Math.max(...chartData.map(d => d.value), 10); const points = chartData.map((d, i) => { const x = padding + (i * (width - padding * 2) / 6); const y = (height - padding) - (d.value / maxVal * (height - padding * 1.8)); return {x, y, val: d.value, label: d.label, idx: i}; }); let pathD = points.length ? \`M \${points[0].x} \${points[0].y}\` : ''; for(let i = 0; i < points.length - 1; i++) { const cpX1 = points[i].x + 30, cpY1 = points[i].y; const cpX2 = points[i+1].x - 30, cpY2 = points[i+1].y; pathD += \` C \${cpX1} \${cpY1}, \${cpX2} \${cpY2}, \${points[i+1].x} \${points[i+1].y}\`; } const fillD = pathD + \` L \${points[points.length-1]?.x || padding} \${height-padding} L \${padding} \${height-padding} Z\`; let svg = \`<svg viewBox='0 0 \${width} \${height}' width='100%' height='100%' style='max-width:\${width}px'>\`; svg += \`<defs><linearGradient id='grad' x1='0%' y1='0%' x2='0%' y2='100%'><stop offset='0%' stop-color='#0ea5e9' stop-opacity='0.3'/><stop offset='100%' stop-color='#0ea5e9' stop-opacity='0.02'/></linearGradient></defs>\`; svg += \`<line x1='\${padding}' y1='\${padding}' x2='\${width-padding}' y2='\${padding}' stroke='#e2e8f0' stroke-width='1' stroke-dasharray='4'/>\`; svg += \`<line x1='\${padding}' y1='\${height-padding}' x2='\${width-padding}' y2='\${height-padding}' stroke='#cbd5e1' stroke-width='1.5'/>\`; svg += \`<path d='\${fillD}' fill='url(#grad)'/>\`; svg += \`<path d='\${pathD}' fill='none' stroke='#0ea5e9' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/>\`; points.forEach(p => { const isActive = p.idx === activeIndex; const color = isActive ? '#f59e0b' : '#0ea5e9'; const radius = isActive ? 7 : 4.5; svg += \`<circle cx='\${p.x}' cy='\${p.y}' r='\${radius}' fill='\${color}' stroke='white' stroke-width='2.5' filter='drop-shadow(0 2px 4px rgba(0,0,0,0.15))'/>\`; svg += \`<text x='\${p.x}' y='\${p.y - 16}' text-anchor='middle' fill='\${isActive ? '#b45309' : '#475569'}' font-size='11' font-weight='\${isActive ? '700' : '600'}'>\${p.val}L</text>\`; svg += \`<text x='\${p.x}' y='\${height - 18}' text-anchor='middle' fill='#64748b' font-size='11.5' font-weight='600'>\${p.label}</text>\`; }); svg += '</svg>'; document.getElementById('chartContainer').innerHTML = svg;}function updateDashboard() { fetch('/api-data').then(r => r.json()).then(data => { const alert = document.getElementById('statusAlert'); if(data.wifiConnected) { alert.className = 'alert alert-success'; alert.innerHTML = '● Terhubung: <strong>' + data.activeSSID + '</strong>'; } else { alert.className = 'alert alert-warning'; alert.innerHTML = '● Mode Setup AP'; } const level = data.currentLevel || 0; document.getElementById('vWater').style.height = level + '%'; document.getElementById('vLevel').textContent = level + '%'; document.getElementById('vProgress').style.width = level + '%'; document.getElementById('vCons').innerHTML = (data.todayConsumption || 0) + ' <span>L</span>'; document.getElementById('vSisa').innerHTML = (data.remainingWater || 0) + ' <span>L</span>'; if(data.chart && data.chart.length) drawSvgChart(data.chart, data.activeDayIndex || 0); let bautHTML = ''; (data.baut || []).forEach(b => { const isActive = b.status; const badge = isActive ? '<span class="baut-badge badge-basah">Basah</span>' : '<span class="baut-badge badge-kering">Kering</span>'; bautHTML += \`<div class='baut-card \${isActive ? 'basah-active' : ''}'><span class='baut-name'>\${b.name || 'Sensor'}</span>\${badge}</div>\`; }); document.getElementById('bautContainer').innerHTML = bautHTML || '<div style="grid-column:1/-1;text-align:center;color:var(--text-secondary);padding:20px">Tidak ada sensor terdeteksi</div>'; }).catch(err => { console.log('Update error:', err); document.getElementById('statusAlert').innerHTML = '● Koneksi bermasalah'; });}document.addEventListener('DOMContentLoaded', () => { updateDashboard(); setInterval(updateDashboard, 3000); document.getElementById('chartContainer').innerHTML = '<div style="color:var(--text-secondary);text-align:center">Memuat grafik...</div>'; });</script></body></html>`;
+  res.send(html);
+});
+
+// ROUTE SETTINGS: TAMPILAN MENU TAB DAN OVERLAY DETEKSI WIFI ASLI USER 100%
+app.get("/settings", (req, res) => {
+  let html = `<!DOCTYPE html><html lang='id'><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width, initial-scale=1.0'><title>Pengaturan - Monitoring Tandon Air</title><style>:root { --primary: #0ea5e9; --primary-dark: #0284c7; --primary-light: #e0f2fe; --success: #10b981; --success-light: #d1fae5; --warning: #f59e0b; --warning-light: #fef3c7; --danger: #ef4444; --danger-light: #fee2e2; --bg-body: #f8fafc; --bg-card: #ffffff; --text-primary: #0f172a; --text-secondary: #64748b; --border: #e2e8f0; --shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1); --shadow-lg: 0 10px 25px -5px rgb(0 0 0 / 0.15); --radius: 20px; --radius-sm: 16px; --transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); } * { margin: 0; padding: 0; box-sizing: border-box; } body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: var(--bg-body); color: var(--text-primary); line-height: 1.6; padding: 16px; } .wrapper { max-width: 900px; margin: 0 auto; } header { display: flex; align-items: center; gap: 16px; padding: 18px 24px; background: var(--bg-card); border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 24px; border: 1px solid var(--border); } .btn-back { width: 44px; height: 44px; border-radius: 14px; background: var(--bg-body); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-size: 1.3rem; text-decoration: none; color: var(--text-primary); transition: var(--transition); } .btn-back:hover { background: var(--primary-light); border-color: var(--primary); transform: translateX(-2px); } header h1 { font-size: 1.4rem; font-weight: 800; } .tabs { display: flex; gap: 8px; margin-bottom: 24px; flex-wrap: wrap; } .tab-btn { padding: 12px 22px; border-radius: 14px; border: 2px solid var(--border); background: var(--bg-card); font-weight: 600; color: var(--text-secondary); cursor: pointer; transition: var(--transition); font-size: 0.95rem; } .tab-btn.active { border-color: var(--primary); background: var(--primary-light); color: var(--primary-dark); } .tab-btn:hover:not(.active) { border-color: var(--primary); color: var(--primary); } .tab-content { display: none; animation: fadeIn 0.3s ease; } .tab-content.active { display: block; } @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } } .settings-card { background: var(--bg-card); border-radius: var(--radius); padding: 24px; box-shadow: var(--shadow); border: 1px solid var(--border); margin-bottom: 20px; } .settings-card h3 { font-size: 1.15rem; font-weight: 700; margin-bottom: 20px; padding-bottom: 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; } .settings-card h3::before { content: attr(data-icon); font-size: 1.4rem; } .form-group { margin-bottom: 20px; } .form-label { display: block; font-weight: 600; margin-bottom: 8px; color: var(--text-primary); font-size: 0.95rem; } .form-desc { font-size: 0.85rem; color: var(--text-secondary); margin-top: 4px; margin-bottom: 10px; } .form-input { width: 100%; padding: 14px 18px; border: 2px solid var(--border); border-radius: 14px; font-size: 1rem; background: var(--bg-body); color: var(--text-primary); transition: var(--transition); } .form-input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 4px var(--primary-light); } .btn-group { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 24px; } .btn-save { padding: 14px 32px; background: linear-gradient(135deg, var(--primary), var(--primary-dark)); color: white; border: none; border-radius: 14px; font-weight: 700; font-size: 1rem; cursor: pointer; transition: var(--transition); display: inline-flex; align-items: center; gap: 8px; } .btn-save:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); } .btn-reset { padding: 14px 28px; background: var(--bg-body); color: var(--text-primary); border: 2px solid var(--border); border-radius: 14px; font-weight: 600; cursor: pointer; transition: var(--transition); } .btn-reset:hover { border-color: var(--danger); color: var(--danger); background: var(--danger-light); } .btn-orange { background: var(--warning); color: white; border:none; } .btn-orange:hover { background: #d97706; } .btn-danger { background: var(--danger); color: white; border:none; } .btn-danger:hover { background: #dc2626; } .info-box { padding: 16px 20px; background: var(--warning-light); border-left: 4px solid var(--warning); border-radius: 0 12px 12px 0; margin: 16px 0; font-size: 0.9rem; color: #92400e; } .info-box.success { background: var(--success-light); border-left-color: var(--success); color: #065f46; } .copy-container { display: flex; gap: 8px; margin-bottom: 24px; } .btn-copy { padding: 0 18px; background: #cbd5e1; border: none; border-radius: 14px; font-weight: 700; cursor: pointer; font-size: 0.95rem; transition: all 0.2s ease; color: var(--text-primary); min-width: 90px; } .btn-copy:hover { background: #94a3b8; }</style></head><body><div class='wrapper'><header><a href='/' class='btn-back'>←</a><h1>⚙️ Pengaturan Perangkat</h1></header>`;
+
+  if (dataReplikaESP32.currentWifiState === "CHECKING_STATE") {
+    html += `<div class='info-box'>⏳ Sedang memvalidasi sinyal WiFi... Halaman otomatis memuat ulang.</div><script>setTimeout(function(){ window.location.reload(); }, 3000);</script>`;
+  }
+  html += `<div class='tabs'>
+<button class='tab-btn active' onclick='showTab("wifi")'>📡 WiFi</button>
+<button class='tab-btn' onclick='showTab("volume")'>🛢️ Volume Tandon</button>
+<button class='tab-btn' onclick='showTab("hari")'>📅 Set Hari</button>
+<button class='tab-btn' onclick='showTab("notification")'>🔔 Notifikasi</button>
+<button class='tab-btn' onclick='showTab("system")'>📊 Grafik Harian</button>
+</div>`; // Tab 1: WiFi
+  html += `<div id='tab-wifi' class='tab-content active'><div class='settings-card' data-icon='📡'><h3>Hubungkan WiFi</h3><form action='/vps-route-action' method='POST'><input type='hidden' name='action' value='change_wifi'><div class='form-group'><label class='form-label'>Nama Jaringan (SSID)</label><input type='text' name='val' class='form-input' placeholder='Masukkan nama SSID WiFi' required></div><div class='form-group'><label class='form-label'>Kata Sandi WiFi</label><input type='password' name='pass' class='form-input' placeholder='Masukkan password WiFi'></div><div class='btn-group'><button type='submit' class='btn-save'>💾 Validasi & Hubungkan</button></div></form></div></div>`; // Tab 2: Volume Tandon
+
+  html += `<div id='tab-volume' class='tab-content'><div class='settings-card' data-icon='🛢️'><h3>Kapasitas Ukuran Tandon</h3><form action='/vps-route-action' method='POST'><input type='hidden' name='action' value='save_volume'><div class='form-group'><label class='form-label'>Total Kapasitas Tandon (Liter)</label><input type='number' name='val' class='form-input' value='${dataReplikaESP32.totalTankLiter}' required><div class='form-desc'>Digunakan sebagai basis perhitungan sisa air aktual dan kalkulasi liter grafik harian.</div></div><div class='btn-group'><button type='submit' class='btn-save'>💾 Simpan Ukuran Volume</button></div></form></div></div>`; // Tab 3: Set Hari Manual
+  html += `<div id='tab-hari' class='tab-content'><div class='settings-card' data-icon='📅'><h3>Set Hari Ini (Manual)</h3><form action='/vps-route-action' method='POST'><input type='hidden' name='action' value='save_hari'><div class='form-group'><label class='form-label'>Pilih Hari Aktif Sekarang</label><select name='val' class='form-input'>`;
+  const namaHari = [
+    "Senin (Mon)",
+    "Selasa (Tue)",
+    "Rabu (Wed)",
+    "Kamis (Thu)",
+    "Jumat (Fri)",
+    "Sabtu (Sat)",
+    "Minggu (Sun)",
+  ];
+  for (let i = 0; i < 7; i++) {
+    let selected = dataReplikaESP32.activeDayIndex === i ? "selected" : "";
+    html += `<option value='${i}' ${selected}>${namaHari[i]}</option>`;
+  }
+  html += `</select></div><div class='btn-group'><button type='submit' class='btn-save'>💾 Set Hari Sekarang</button></div></form></div></div>`;
+
+  // Tab 4: Notifikasi
+// Di dalam route app.get("/settings", ...) bagian Tab 4 Notifikasi, ubah menjadi seperti ini:
+html += `<div id='tab-notification' class='tab-content'>
+<div class='settings-card' data-icon='🔔'>
+<h3>Pengaturan Notifikasi Telegram</h3>
+<form action='/save-notification' method='POST'>
+<div class='form-group'>
+  <label class='form-label'>
+    <input type='checkbox' name='enabled' ${dataReplikaESP32.notification.enabled ? "checked" : ""}>
+    Aktifkan Notifikasi
+  </label>
+</div>
+
+<div class='form-group'>
+  <label class='form-label'>Kirim saat level air:</label>
+  <select name='triggerLevel' class='form-input'>`;
+    // Loop untuk membuat opsi level otomatis dan menandai yang terpilih
+    const opsiLevel = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 0];
+    opsiLevel.forEach(lv => {
+      let isSelected = dataReplikaESP32.notification.triggerLevel === lv ? "selected" : "";
+      html += `<option value='${lv}' ${isSelected}>${lv}%</option>`;
+    });
+html += `  </select>
+</div>
+
+<div class='form-group'>
+  <label class='form-label'>Tujuan Telegram (Chat ID)</label>
+  <input type='text' name='telegramTarget' class='form-input' value='${dataReplikaESP32.notification.telegramTarget}' placeholder='Contoh: 123456789'>
+</div>
+
+<div class='btn-group'>
+  <button type='submit' class='btn-save'>💾 Simpan Notifikasi</button>
+</div>
+</form>
+</div>
+</div>`;
+
+  html += `<div id='tab-system' class='tab-content'><div class='settings-card' data-icon='🖥️'><h3>Fitur Testing & Perbaikan Data</h3><div class='form-group'><label class='form-label'>Simulasi Lompat Hari</label><div class='form-desc'>Memaksa sistem bergeser ke hari berikutnya secara instan untuk menguji grafik mingguan.</div><form action='/vps-route-action' method='POST'><input type='hidden' name='action' value='next_day_sim'><button type='submit' class='btn-save btn-orange'>⏩ Lompat Hari (Next Day)</button></form></div><br><div class='form-group'><label class='form-label'>Kelebihan / Reset Memori</label><div class='form-desc'>Membersihkan total riwayat konsumsi air dan mengosongkan seluruh isi diagram.</div><form action='/vps-route-action' method='POST'><input type='hidden' name='action' value='reset_graph'><button type='submit' class='btn-save btn-danger' onclick='return confirm("🚨 Kosongkan grafik?")'>🗑️ Kosongkan Seluruh Grafik Histori</button></form></div></div></div></div>`;
+
+  html += `<script>function showTab(tab) { document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active')); document.querySelectorAll('.tab-content').forEach(c=>c.classList.remove('active')); event.currentTarget.classList.add('active'); document.getElementById('tab-'+tab).classList.add('active'); } function salinTautan() { var copyText = document.getElementById('ipLink'); var btn = document.getElementById('btnCopyText'); copyText.select(); copyText.setSelectionRange(0, 99999); try { var successful = document.execCommand('copy'); if(successful) { btn.style.backgroundColor = '#10b981'; btn.style.color = '#ffffff'; btn.textContent = 'Tersalin! ✓'; setTimeout(function() { btn.style.backgroundColor = '#cbd5e1'; btn.style.color = 'var(--text-primary)'; btn.textContent = 'Salin'; }, 2500); } else { alert('Gagal menyalin tautan otomatis.'); } } catch (err) { alert('Browser Anda tidak mendukung fitur salin otomatis.'); } }</script></body></html>`;
+  res.send(html);
+});
+
+app.listen(3000, () => {
+  console.log("Server Web Premium IoT berjalan online di port 3000...");
+});
